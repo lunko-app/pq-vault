@@ -1,0 +1,14 @@
+# Dependencies and builds
+node_modules/
+target/
+*.so
+
+# Keys never live here (they stay in PQV_KEYS, outside the repository); this is a second fence.
+*.seed
+*keypair*.json
+id.json
+.env
+.env.*
+
+# Local run output
+runs/
