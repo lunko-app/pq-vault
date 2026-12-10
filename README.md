@@ -196,6 +196,8 @@ Both the vault's creation and the post-quantum vote are bigger than a legacy or 
   never written back. See BRAKE-STATE and BRAKE-HOLD in a run's output. Such a policy also allows one
   exact time lock or any, not a range.
 - The public devnet endpoint answers HTTP 429 under load; the client waits and asks again.
+- In the app, the 30-second countdown may pass behind the wallet's "Done" screen: back in the app, the payout
+  is already open and no countdown shows.
 
 ## Third-party components
 
