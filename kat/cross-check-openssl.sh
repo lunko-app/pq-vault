@@ -2,8 +2,9 @@
 # Cross-check the signer CLI against an independent ML-DSA-44 implementation: OpenSSL (3.5 or later).
 # A fresh random test seed (never a real key):
 #   1. both derive the public key from the same 32-byte seed: the keys must be equal;
-#   2. OpenSSL verifies the CLI's signatures, and the CLI verifies OpenSSL's (pure ML-DSA, empty context),
-#      on a 39-byte message shaped like Vector's ("vector:" + 32 bytes) and on 1,000 random bytes;
+#   2. the CLI verifies OpenSSL's signatures (pure ML-DSA, empty context) of a 39-byte Vector message
+#      ("vector:" + 32 bytes) and of 1,000 random bytes; OpenSSL verifies the CLI's signature of the
+#      Vector message, and the CLI refuses to sign the random bytes (it signs Vector messages only);
 #   3. a signature with one flipped byte is rejected by both.
 #
 # Variables: OPENSSL (default: openssl), MLDSA44 (command that runs the CLI), WORK (a folder both can
@@ -34,18 +35,25 @@ check "public key from the same seed: CLI = OpenSSL (1,312 bytes)" "$pk_cli" "$p
 $OPENSSL rand 1000 > "$WORK/m2.bin"
 for m in m1 m2; do
   msg="$(hexof "$WORK/$m.bin")"
-  # CLI signs, OpenSSL verifies
-  sig_cli="$(printf '%s' "$msg" | cli sign "$WORK_FOR_CLI/test.seed")"
-  unhex "$sig_cli" > "$WORK/$m.cli.sig"
-  if $OPENSSL pkeyutl -verify -pubin -inkey "$WORK/test.pub.pem" -rawin -in "$WORK/$m.bin" -sigfile "$WORK/$m.cli.sig" >/dev/null 2>&1; then r=1; else r=0; fi
-  check "$m ($(wc -c < "$WORK/$m.bin") bytes): OpenSSL verifies the CLI signature" "$r" 1
   # OpenSSL signs, CLI verifies
   $OPENSSL pkeyutl -sign -inkey "$WORK/test.pem" -rawin -in "$WORK/$m.bin" -out "$WORK/$m.ossl.sig"
   sig_ossl="$(hexof "$WORK/$m.ossl.sig")"
-  check "$m: CLI verifies the OpenSSL signature" "$(printf '%s %s %s\n' "$pk_cli" "$msg" "$sig_ossl" | cli verify)" 1
+  check "$m ($(wc -c < "$WORK/$m.bin") bytes): CLI verifies the OpenSSL signature" "$(printf '%s %s %s\n' "$pk_cli" "$msg" "$sig_ossl" | cli verify)" 1
+  if [ "$m" = m1 ]; then
+    # CLI signs the Vector message, OpenSSL verifies
+    sig="$(printf '%s' "$msg" | cli sign "$WORK_FOR_CLI/test.seed")"
+    unhex "$sig" > "$WORK/$m.cli.sig"
+    if $OPENSSL pkeyutl -verify -pubin -inkey "$WORK/test.pub.pem" -rawin -in "$WORK/$m.bin" -sigfile "$WORK/$m.cli.sig" >/dev/null 2>&1; then r=1; else r=0; fi
+    check "$m: OpenSSL verifies the CLI signature" "$r" 1
+  else
+    # Anything but a Vector message is refused
+    if printf '%s' "$msg" | cli sign "$WORK_FOR_CLI/test.seed" >/dev/null 2>&1; then r=signed; else r=refused; fi
+    check "$m: the CLI refuses to sign it (not a Vector message)" "$r" refused
+    sig="$sig_ossl"
+  fi
   # One flipped byte
-  bad="$(printf '%s' "$sig_cli" | sed 's/^\(.\{20\}\)\(..\)/\1ff/')"
-  [ "$bad" != "$sig_cli" ] || bad="$(printf '%s' "$sig_cli" | sed 's/^\(.\{20\}\)\(..\)/\100/')"
+  bad="$(printf '%s' "$sig" | sed 's/^\(.\{20\}\)\(..\)/\1ff/')"
+  [ "$bad" != "$sig" ] || bad="$(printf '%s' "$sig" | sed 's/^\(.\{20\}\)\(..\)/\100/')"
   unhex "$bad" > "$WORK/$m.bad.sig"
   if $OPENSSL pkeyutl -verify -pubin -inkey "$WORK/test.pub.pem" -rawin -in "$WORK/$m.bin" -sigfile "$WORK/$m.bad.sig" >/dev/null 2>&1; then r=1; else r=0; fi
   check "$m: OpenSSL rejects a changed signature" "$r" 0

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Run the practice-vault chain (client/chain.mjs) against PQV_RPC: devnet by default, or a local
-# validator with PQV_RPC=http://127.0.0.1:8899. Output goes to PQV_OUT (default: a new folder under
-# $PQV_WORK/runs). Keys stay in PQV_KEYS and are never printed.
+# Run a practice-vault chain against PQV_RPC: devnet by default, or a local validator with
+# PQV_RPC=http://127.0.0.1:8899. PQV_CHAIN picks the script: chain.mjs (three signers, the default) or
+# two-member-chain.mjs (the wallet and the ML-DSA-44 key, as a phone runs it). Output goes to PQV_OUT
+# (default: a new folder under $PQV_WORK/runs). Keys stay in PQV_KEYS and are never printed.
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,7 +54,7 @@ PY
 } | tee "$PQV_OUT.log"
 cd "$PQV_WORK/client"
 set +e
-node chain.mjs 2>&1 | tee -a "$PQV_OUT.log"
+node "${PQV_CHAIN:-chain.mjs}" 2>&1 | tee -a "$PQV_OUT.log"
 status=${PIPESTATUS[0]}
 set -e
 mkdir -p "$PQV_OUT" && mv "$PQV_OUT.log" "$PQV_OUT/chain.log"

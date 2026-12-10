@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FIPS 204 known-answer tests of mldsa-native itself, at the pinned release: the NIST ACVP vectors
+# FIPS 204 known-answer tests of mldsa-native itself, at the pinned commit: the NIST ACVP vectors
 # (keyGen from a 32-byte seed, sigGen, sigVer; ML-DSA-44, -65, -87), the KAT, functional and unit tests.
 # Then the same vectors through our signer CLI (kat/run-cli-kat.py). Prints a summary; the full output of
 # each upstream test goes to $PQV_WORK/kat-logs/.
@@ -10,8 +10,8 @@ SRC="$PQV_WORK/build/mldsa-native"
 LOGS="$PQV_WORK/kat-logs"
 mkdir -p "$LOGS"
 if [ ! -d "$SRC/.git" ]; then git clone -q "$MLDSA_NATIVE_REPO" "$SRC"; fi
-git -C "$SRC" fetch -q --tags
-git -C "$SRC" checkout -q "$MLDSA_NATIVE_TAG"
+git -C "$SRC" cat-file -e "$MLDSA_NATIVE_COMMIT^{commit}" 2>/dev/null || git -C "$SRC" fetch -q --tags
+git -C "$SRC" checkout -q "$MLDSA_NATIVE_COMMIT"
 echo "mldsa-native $(git -C "$SRC" describe --tags) $(git -C "$SRC" rev-parse HEAD)"
 echo "compiler: $(gcc --version | head -1); machine: $(uname -m); $(uname -sr)"
 cd "$SRC"

@@ -1,70 +1,40 @@
 /*
- * mldsa44 - a command-line front end for mldsa-native (ML-DSA-44, FIPS 204).
+ * mldsa44 - a command-line front end for the ML-DSA-44 core (pq_signer.c, on mldsa-native; FIPS 204).
  *
- * No cryptography is implemented here. Key generation, signing and verification are mldsa-native's
- * (https://github.com/pq-code-package/mldsa-native, pinned in SOURCES.md); this file reads input,
- * calls the library and prints hex. The only other piece is randombytes(), which the library asks
- * the integrator to supply: it reads the operating system's generator (getrandom).
+ * No cryptography is implemented here: this file reads input, calls the core and prints hex. The
+ * phone's native module calls the same core through JNI.
  *
+ *   mldsa44 new-seed <seed-file>
+ *       Creates <seed-file> (mode 600; it must not exist yet) holding a new 32-byte seed from the
+ *       operating system's generator. Prints nothing.
  *   mldsa44 pk <seed-file>
  *       Public key (1312 bytes, hex) of the key generated from the 32-byte seed in <seed-file>
  *       (FIPS 204 ML-DSA.KeyGen_internal).
  *   mldsa44 sign <seed-file>
  *       Reads one message as hex on stdin and prints its signature (2420 bytes, hex): pure ML-DSA,
- *       empty context, hedged with fresh randomness. The signature is verified before it is printed.
+ *       empty context, hedged with fresh randomness. Only a Vector message ("vector:" and a 32-byte
+ *       digest) is signed; anything else is refused. The signature is verified before it is printed.
  *   mldsa44 verify
  *       Reads lines "pk_hex msg_hex sig_hex [ctx_hex]" on stdin and prints 1 (valid) or 0 per line.
  *   mldsa44 kat-keygen <seed-hex> <expected-pk-hex> <expected-sk-hex>
  *       For published test vectors only: generates the key from the seed and prints "match" or
  *       "mismatch". It never prints a private key.
  *
- * The private key exists only in memory and is wiped after use. The seed file is never printed.
+ * The seed file is never printed; the private key exists only inside one call of the core.
  */
 #define _GNU_SOURCE
-#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/random.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
-#include "mldsa_native.h"
+#include "pq_signer.h"
 
-#define PK_BYTES MLDSA_PUBLICKEYBYTES(44)
-#define SK_BYTES MLDSA_SECRETKEYBYTES(44)
-#define SIG_BYTES MLDSA_BYTES(44)
-#define SEED_BYTES MLDSA_SEEDBYTES
 #define MAX_MSG 65536
 #define MAX_CTX 255
-
-int randombytes(uint8_t *out, size_t outlen);
-int randombytes(uint8_t *out, size_t outlen)
-{
-  while (outlen > 0)
-  {
-    ssize_t n = getrandom(out, outlen, 0);
-    if (n < 0)
-    {
-      if (errno == EINTR)
-      {
-        continue;
-      }
-      return -1;
-    }
-    out += n;
-    outlen -= (size_t)n;
-  }
-  return 0;
-}
-
-static void wipe(void *p, size_t n)
-{
-  volatile uint8_t *v = (volatile uint8_t *)p;
-  while (n--)
-  {
-    *v++ = 0;
-  }
-}
 
 static int hexval(int c)
 {
@@ -95,36 +65,25 @@ static void puthex(const uint8_t *b, size_t n)
   printf("\n");
 }
 
-static int read_seed(const char *path, uint8_t seed[SEED_BYTES])
+static int read_seed(const char *path, uint8_t seed[PQS_SEED_BYTES])
 {
   FILE *f = fopen(path, "rb");
   size_t got;
   int extra;
   if (!f) return -1;
-  got = fread(seed, 1, SEED_BYTES, f);
+  got = fread(seed, 1, PQS_SEED_BYTES, f);
   extra = fgetc(f);
   fclose(f);
-  return (got == SEED_BYTES && extra == EOF) ? 0 : -1;
-}
-
-static int keypair_from_seed_file(const char *path, uint8_t pk[PK_BYTES], uint8_t sk[SK_BYTES])
-{
-  uint8_t seed[SEED_BYTES];
-  int rc;
-  if (read_seed(path, seed) != 0)
-  {
-    fprintf(stderr, "seed file must hold exactly %d bytes\n", SEED_BYTES);
-    return -1;
-  }
-  rc = mldsa44_keypair_internal(pk, sk, seed);
-  wipe(seed, sizeof seed);
-  return rc;
+  if (got == PQS_SEED_BYTES && extra == EOF) return 0;
+  pqs_wipe(seed, PQS_SEED_BYTES);
+  fprintf(stderr, "seed file must hold exactly %d bytes\n", PQS_SEED_BYTES);
+  return -1;
 }
 
 /* Reads all of stdin into a static buffer, trimming whitespace at the end. */
 static char *read_stdin(size_t *len)
 {
-  static char buf[2 * (MAX_MSG + PK_BYTES + SIG_BYTES + MAX_CTX) + 16];
+  static char buf[2 * (MAX_MSG + PQS_PUBLIC_KEY_BYTES + PQS_SIGNATURE_BYTES + MAX_CTX) + 16];
   size_t n = fread(buf, 1, sizeof buf - 1, stdin);
   while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ')) n--;
   buf[n] = 0;
@@ -132,19 +91,50 @@ static char *read_stdin(size_t *len)
   return buf;
 }
 
+static int cmd_new_seed(const char *seed_path)
+{
+  uint8_t seed[PQS_SEED_BYTES];
+  int fd;
+  ssize_t w;
+  if (pqs_new_seed(seed) != PQS_OK)
+  {
+    fprintf(stderr, "the system random generator failed\n");
+    return 1;
+  }
+  fd = open(seed_path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
+  if (fd < 0)
+  {
+    pqs_wipe(seed, sizeof seed);
+    fprintf(stderr, "cannot create the seed file (it must not exist yet)\n");
+    return 1;
+  }
+  w = write(fd, seed, sizeof seed);
+  pqs_wipe(seed, sizeof seed);
+  if (w != (ssize_t)sizeof seed || fsync(fd) != 0 || close(fd) != 0)
+  {
+    unlink(seed_path);
+    fprintf(stderr, "cannot write the seed file\n");
+    return 1;
+  }
+  return 0;
+}
+
 static int cmd_pk(const char *seed_path)
 {
-  static uint8_t pk[PK_BYTES], sk[SK_BYTES];
-  int rc = keypair_from_seed_file(seed_path, pk, sk);
-  wipe(sk, sizeof sk);
-  if (rc != 0) return 1;
+  uint8_t seed[PQS_SEED_BYTES], pk[PQS_PUBLIC_KEY_BYTES];
+  int rc;
+  if (read_seed(seed_path, seed) != 0) return 1;
+  rc = pqs_public_key(seed, pk);
+  pqs_wipe(seed, sizeof seed);
+  if (rc != PQS_OK) return 1;
   puthex(pk, sizeof pk);
   return 0;
 }
 
 static int cmd_sign(const char *seed_path)
 {
-  static uint8_t pk[PK_BYTES], sk[SK_BYTES], sig[SIG_BYTES], msg[MAX_MSG];
+  static uint8_t msg[MAX_MSG];
+  uint8_t seed[PQS_SEED_BYTES], sig[PQS_SIGNATURE_BYTES];
   size_t hexlen;
   char *hex = read_stdin(&hexlen);
   long mlen = unhex(hex, hexlen, msg, sizeof msg);
@@ -154,21 +144,17 @@ static int cmd_sign(const char *seed_path)
     fprintf(stderr, "stdin must be one message in hex (at most %d bytes)\n", MAX_MSG);
     return 1;
   }
-  if (keypair_from_seed_file(seed_path, pk, sk) != 0)
+  if (!pqs_is_vector_message(msg, (size_t)mlen))
   {
-    wipe(sk, sizeof sk);
+    fprintf(stderr, "refused: only a Vector message (\"vector:\" and a 32-byte digest) is signed\n");
     return 1;
   }
-  rc = mldsa44_signature(sig, msg, (size_t)mlen, NULL, 0, sk);
-  wipe(sk, sizeof sk);
-  if (rc != 0)
+  if (read_seed(seed_path, seed) != 0) return 1;
+  rc = pqs_sign_vector(seed, msg, (size_t)mlen, sig);
+  pqs_wipe(seed, sizeof seed);
+  if (rc != PQS_OK)
   {
-    fprintf(stderr, "signing failed (%d)\n", rc);
-    return 1;
-  }
-  if (mldsa44_verify(sig, msg, (size_t)mlen, NULL, 0, pk) != 0)
-  {
-    fprintf(stderr, "the new signature does not verify\n");
+    fprintf(stderr, rc == PQS_ERR_SELF_CHECK ? "the new signature does not verify\n" : "signing failed (%d)\n", rc);
     return 1;
   }
   puthex(sig, sizeof sig);
@@ -177,8 +163,8 @@ static int cmd_sign(const char *seed_path)
 
 static int cmd_verify(void)
 {
-  static char line[2 * (MAX_MSG + PK_BYTES + SIG_BYTES + MAX_CTX) + 16];
-  static uint8_t pk[PK_BYTES], sig[SIG_BYTES], msg[MAX_MSG], ctx[MAX_CTX];
+  static char line[2 * (MAX_MSG + PQS_PUBLIC_KEY_BYTES + PQS_SIGNATURE_BYTES + MAX_CTX) + 16];
+  static uint8_t pk[PQS_PUBLIC_KEY_BYTES], sig[PQS_SIGNATURE_BYTES], msg[MAX_MSG], ctx[MAX_CTX];
   while (fgets(line, sizeof line, stdin))
   {
     char *f[4] = {0};
@@ -198,42 +184,41 @@ static int cmd_verify(void)
     ml = unhex(f[1], strlen(f[1]), msg, sizeof msg);
     sl = unhex(f[2], strlen(f[2]), sig, sizeof sig);
     if (nf == 4) cl = unhex(f[3], strlen(f[3]), ctx, sizeof ctx);
-    if (pkl != PK_BYTES || ml < 0 || sl != SIG_BYTES || cl < 0)
+    if (pkl != PQS_PUBLIC_KEY_BYTES || ml < 0 || sl != PQS_SIGNATURE_BYTES || cl < 0)
     {
       printf("0\n");
       continue;
     }
-    printf("%d\n", mldsa44_verify(sig, msg, (size_t)ml, ctx, (size_t)cl, pk) == 0 ? 1 : 0);
+    printf("%d\n", pqs_verify(pk, msg, (size_t)ml, ctx, (size_t)cl, sig));
   }
   return 0;
 }
 
 static int cmd_kat_keygen(const char *seed_hex, const char *pk_hex, const char *sk_hex)
 {
-  static uint8_t seed[SEED_BYTES], pk[PK_BYTES], sk[SK_BYTES], epk[PK_BYTES], esk[SK_BYTES];
+  static uint8_t seed[PQS_SEED_BYTES], epk[PQS_PUBLIC_KEY_BYTES], esk[PQS_SECRET_KEY_BYTES];
   int ok;
-  if (unhex(seed_hex, strlen(seed_hex), seed, sizeof seed) != SEED_BYTES ||
-      unhex(pk_hex, strlen(pk_hex), epk, sizeof epk) != PK_BYTES ||
-      unhex(sk_hex, strlen(sk_hex), esk, sizeof esk) != SK_BYTES)
+  if (unhex(seed_hex, strlen(seed_hex), seed, sizeof seed) != PQS_SEED_BYTES ||
+      unhex(pk_hex, strlen(pk_hex), epk, sizeof epk) != PQS_PUBLIC_KEY_BYTES ||
+      unhex(sk_hex, strlen(sk_hex), esk, sizeof esk) != PQS_SECRET_KEY_BYTES)
   {
     fprintf(stderr, "bad test vector lengths\n");
     return 1;
   }
-  if (mldsa44_keypair_internal(pk, sk, seed) != 0) return 1;
-  ok = memcmp(pk, epk, PK_BYTES) == 0 && memcmp(sk, esk, SK_BYTES) == 0;
-  wipe(sk, sizeof sk);
+  ok = pqs_keygen_matches(seed, epk, esk);
   printf("%s\n", ok ? "match" : "mismatch");
   return ok ? 0 : 2;
 }
 
 int main(int argc, char **argv)
 {
+  if (argc == 3 && strcmp(argv[1], "new-seed") == 0) return cmd_new_seed(argv[2]);
   if (argc == 3 && strcmp(argv[1], "pk") == 0) return cmd_pk(argv[2]);
   if (argc == 3 && strcmp(argv[1], "sign") == 0) return cmd_sign(argv[2]);
   if (argc == 2 && strcmp(argv[1], "verify") == 0) return cmd_verify();
   if (argc == 5 && strcmp(argv[1], "kat-keygen") == 0) return cmd_kat_keygen(argv[2], argv[3], argv[4]);
   fprintf(stderr,
-          "usage: mldsa44 pk <seed-file> | sign <seed-file> | verify | "
+          "usage: mldsa44 new-seed <seed-file> | pk <seed-file> | sign <seed-file> | verify | "
           "kat-keygen <seed-hex> <pk-hex> <sk-hex>\n");
   return 64;
 }

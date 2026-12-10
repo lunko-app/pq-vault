@@ -26,6 +26,7 @@ export VECTOR_COMMIT="4b31a5dab4fe52555e84c19fc89f53c31f3a1c5a"
 export VECTOR_UPSTREAM_ID="vectorcLBXJ2TuoKuUygkEi6FWqvBnbHDEDWoYamfjV"
 export MLDSA_NATIVE_REPO="https://github.com/pq-code-package/mldsa-native.git"
 export MLDSA_NATIVE_TAG="v2.1.0"
+export MLDSA_NATIVE_COMMIT="c9999d77599a9f0f0281ad745ad59a83f177b22c" # what v2.1.0 points to; builds check out this commit
 export SQUADS_REPO="https://github.com/Squads-Protocol/smart-account-program.git"
 export SQUADS_COMMIT="c1e23c50d6b43461a5c85dfed83ad665c4e7bed8"
 export SQUADS_PROGRAM_ID="SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG"

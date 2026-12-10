@@ -1,0 +1,15 @@
+pq-vault
+Copyright 2026 The LUNKO Authors
+
+This product is distributed under the Apache License, Version 2.0; see the LICENSE file.
+
+client/lib/vector.mjs contains code adapted from the TypeScript SDK of Vector
+(https://github.com/blueshift-gg/vector), copyright 2026 Blueshift Labs Limited, licensed under the
+MIT License; its licence text is in SOURCES.md.
+
+The signer in signer/ is compiled with mldsa-native (https://github.com/pq-code-package/mldsa-native),
+licensed under Apache-2.0 OR ISC OR MIT. The build fetches it at a pinned commit (scripts/env.sh);
+this repository does not include its code. A build of the signer includes it.
+
+Every other component is fetched at a pinned version and is not included here; SOURCES.md lists each
+one with its licence.
