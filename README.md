@@ -1,4 +1,11 @@
-# pq-vault
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/hero-phone.jpg">
+  <img src="docs/hero.jpg" width="100%" alt="LUNKO Practice Vault. A payout on Solana devnet that needs two signatures. One of them is post-quantum.">
+</picture>
+
+# LUNKO Practice Vault
+
+[What is protected](#what-is-protected-today) · [The run on devnet](#on-devnet) · [How it works](#how-the-ml-dsa-44-signature-reaches-squads) · [Run it](#run) · [Limits](#limits)
 
 LUNKO is the private messenger with money on Solana. This repository holds what its practice vault, a
 module of the app, runs on: the ML-DSA-44 signer the phone uses, its tests, the devnet build of the Vector
@@ -216,4 +223,5 @@ with its licence and how it is used, and `NOTICE` carries the attributions.
 
 ## Licence
 
-Apache License 2.0; see `LICENSE` and `NOTICE`.
+Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE). The name LUNKO, the mark and the pictures are not part of
+it: see [TRADEMARKS.md](TRADEMARKS.md). Found a hole? Write to [hello@lunko.app](mailto:hello@lunko.app) first.
